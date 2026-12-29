@@ -8,7 +8,16 @@
 </head>
 <body>
   <h1>Hello!</h1>
-  <script>
+  <script><p id="out"></p>
+<script>
+  const tg = window.Telegram.WebApp;
+  tg.ready();
+  tg.expand();
+
+  const user = tg.initDataUnsafe.user;
+  document.getElementById('out').textContent =
+    user ? 'Hi ' + user.first_name : 'Open this from Telegram';
+  </script>
     Telegram.WebApp.ready();
     Telegram.WebApp.expand();
   </script>
