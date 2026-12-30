@@ -1,0 +1,131 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>My Mini App</title>
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<style>
+:root{color-scheme:light dark;
+ --bg:var(--tg-theme-bg-color,light-dark(#fff,#17212b));
+ --card:var(--tg-theme-secondary-bg-color,light-dark(#eef1f5,#232e3c));
+ --text:var(--tg-theme-text-color,light-dark(#111418,#f5f5f5));
+ --accent:var(--tg-theme-button-color,#2481cc);
+ --accent-text:var(--tg-theme-button-text-color,#fff)}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:16px/1.5 system-ui,sans-serif;
+ padding:16px 16px calc(16px + env(safe-area-inset-bottom))}
+main{max-width:480px;margin:0 auto}
+h1{font-size:26px;margin:0 0 12px;overflow-wrap:anywhere}
+#chat{display:flex;flex-direction:column;gap:8px;margin-bottom:12px}
+.msg{padding:10px 14px;border-radius:14px;background:var(--card);align-self:flex-start;max-width:85%;white-space:pre-wrap;overflow-wrap:anywhere}
+.me{align-self:flex-end;background:var(--accent);color:var(--accent-text)}
+nav,form{display:flex;gap:8px;margin-bottom:12px;flex-wrap:wrap}
+input,button{font:inherit;border-radius:10px;padding:10px 14px;border:1px solid var(--card)}
+input{flex:1;min-width:0;background:var(--card);color:var(--text)}
+button{background:var(--accent);color:var(--accent-text);cursor:pointer}
+</style>
+</head>
+<body>
+<main>
+ <h1 id="greeting">Hello!</h1>
+ <div id="chat" aria-live="polite"></div>
+ <nav>
+  <button type="button" data-cmd="/start">Start</button>
+  <button type="button" data-cmd="/help">Help</button>
+  <button type="button" data-cmd="/settings">Settings</button>
+ </nav>
+ <form id="form">
+  <input id="input" placeholder="Ask the AI or type /help" autocomplete="off" maxlength="2000">
+  <button id="send">Send</button>
+ </form>
+</main>
+<script>
+// Set this to your Cloudflare Worker URL
+const API_URL = 'https://misty-boat-51cb.akoneycharis.workers.dev/chat';
+
+const tg = window.Telegram?.WebApp;
+const inTelegram = Boolean(tg?.initData);
+const can = v => inTelegram && tg.isVersionAtLeast(v);
+const $ = id => document.getElementById(id);
+const history = [];
+let busy = false;
+
+function add(text, mine) {
+  const el = document.createElement('div');
+  el.className = mine ? 'msg me' : 'msg';
+  el.textContent = text;
+  $('chat').append(el);
+  el.scrollIntoView({block: 'nearest'});
+  return el;
+}
+
+function clearChat() {
+  history.length = 0;
+  $('chat').replaceChildren();
+  add('Chat cleared.');
+}
+
+const commands = {
+  '/start': () => add('Welcome! Ask me anything.'),
+  '/help': () => add('/start: welcome\n/help: this list\n/settings: options\n/clear: erase chat\n/close: close app'),
+  '/settings': openSettings,
+  '/clear': clearChat,
+  '/close': () => inTelegram ? tg.close() : add('Close works inside Telegram.')
+};
+
+function openSettings() {
+  if (!can('6.2')) return add('Settings: type /clear to erase the chat.');
+  tg.showPopup({
+    title: 'Settings',
+    message: 'Choose an action',
+    buttons: [{id: 'clear', type: 'destructive', text: 'Clear chat'}, {type: 'cancel'}]
+  }, id => { if (id === 'clear') clearChat(); });
+}
+
+async function send(text) {
+  text = text.trim();
+  if (!text || busy) return;
+  add(text, true);
+  if (text.startsWith('/')) {
+    const run = commands[text.toLowerCase()];
+    return run ? run() : add('Unknown command. Try /help.');
+  }
+  busy = true;
+  $('send').disabled = true;
+  const reply = add('Thinking…');
+  const messages = [...history.slice(-10), {role: 'user', content: text}];
+  try {
+    const res = await fetch(API_URL, {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({initData: tg?.initData || '', messages})
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error);
+    reply.textContent = data.reply;
+    history.push({role: 'user', content: text}, {role: 'assistant', content: data.reply});
+    if (can('6.1')) tg.HapticFeedback.notificationOccurred('success');
+  } catch (e) {
+    reply.textContent = 'Could not get a reply. ' + (e.message || '');
+  }
+  busy = false;
+  $('send').disabled = false;
+}
+
+$('form').addEventListener('submit', e => {
+  e.preventDefault();
+  if (busy) return;
+  send($('input').value);
+  $('input').value = '';
+});
+document.querySelectorAll('[data-cmd]').forEach(b => b.onclick = () => send(b.dataset.cmd));
+
+if (tg) { tg.ready(); tg.expand(); }
+const name = tg?.initDataUnsafe?.user?.first_name;
+if (name) $('greeting').textContent = `Hello, ${name}!`;
+if (can('7.0')) { tg.SettingsButton.show(); tg.SettingsButton.onClick(openSettings); }
+commands['/start']();
+</script>
+</body>
+</html>
